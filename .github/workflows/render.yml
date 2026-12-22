@@ -59,6 +59,11 @@ on:
         required: true
         default: "forest_scene_v2"
         type: string
+      audio_file:
+        description: "Optional audio file path inside repo (WAV/MP3) to mux into MP4"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -167,6 +172,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository (for audio track)
+        if: inputs.audio_file != ''
+        uses: actions/checkout@v4
+
       - name: Download all rendered frame shards
         uses: actions/download-artifact@v4
         with:
@@ -180,6 +189,7 @@ jobs:
           FPS: ${{ inputs.fps }}
           FRAME_START: ${{ inputs.frame_start }}
           OUTPUT_NAME: ${{ inputs.output_name }}
+          AUDIO_FILE: ${{ inputs.audio_file }}
           RUN_NUMBER: ${{ github.run_number }}
           REPO: ${{ github.repository }}
         run: |
@@ -189,15 +199,32 @@ jobs:
           COUNT=$(ls -1 all_frames/frame_*.png | wc -l)
           echo "Merged frame count: $COUNT"
           MP4="${OUTPUT_NAME}.mp4"
-          ffmpeg -y \
-            -framerate "$FPS" \
-            -start_number "$FRAME_START" \
-            -i "all_frames/frame_%04d.png" \
-            -c:v libx264 \
-            -pix_fmt yuv420p \
-            -crf 18 \
-            -movflags +faststart \
-            "$MP4"
+          if [ -n "$AUDIO_FILE" ] && [ -f "$AUDIO_FILE" ]; then
+            echo "Muxing audio track: $AUDIO_FILE"
+            ffmpeg -y \
+              -framerate "$FPS" \
+              -start_number "$FRAME_START" \
+              -i "all_frames/frame_%04d.png" \
+              -i "$AUDIO_FILE" \
+              -c:v libx264 \
+              -pix_fmt yuv420p \
+              -crf 18 \
+              -c:a aac \
+              -b:a 192k \
+              -shortest \
+              -movflags +faststart \
+              "$MP4"
+          else
+            ffmpeg -y \
+              -framerate "$FPS" \
+              -start_number "$FRAME_START" \
+              -i "all_frames/frame_%04d.png" \
+              -c:v libx264 \
+              -pix_fmt yuv420p \
+              -crf 18 \
+              -movflags +faststart \
+              "$MP4"
+          fi
           SIZE=$(du -h "$MP4" | cut -f1)
           TAG="render-${OUTPUT_NAME}-${RUN_NUMBER}"
           RELEASE_TITLE="${OUTPUT_NAME} (#${RUN_NUMBER})"
