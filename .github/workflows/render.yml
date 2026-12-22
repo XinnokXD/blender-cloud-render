@@ -1,0 +1,212 @@
+name: Blender Parallel Cloud Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      blend_file:
+        description: "Path to .blend file inside repo"
+        required: true
+        default: "scenes/forest_animated_v2.blend"
+        type: string
+      engine:
+        description: "Render engine"
+        required: true
+        default: "CYCLES"
+        type: choice
+        options:
+          - CYCLES
+          - BLENDER_EEVEE
+      resolution:
+        description: "Output resolution"
+        required: true
+        default: "1280x720"
+        type: choice
+        options:
+          - 1280x720
+          - 1920x1080
+          - 960x540
+      samples:
+        description: "Samples per frame (16=fast, 32=balanced, 48-64=ultra)"
+        required: true
+        default: "32"
+        type: string
+      fps:
+        description: "Frames per second"
+        required: true
+        default: "24"
+        type: string
+      frame_start:
+        description: "First frame"
+        required: true
+        default: "1"
+        type: string
+      frame_end:
+        description: "Last frame"
+        required: true
+        default: "144"
+        type: string
+      shards:
+        description: "Parallel runners (max 20 concurrent on public repos)"
+        required: true
+        default: "12"
+        type: choice
+        options:
+          - "6"
+          - "12"
+          - "18"
+      output_name:
+        description: "Output MP4 base filename (no extension)"
+        required: true
+        default: "forest_scene_v2"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.make.outputs.matrix }}
+    steps:
+      - name: Compute frame shards
+        id: make
+        env:
+          FRAME_START: ${{ inputs.frame_start }}
+          FRAME_END: ${{ inputs.frame_end }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          fs = int(os.environ["FRAME_START"])
+          fe = int(os.environ["FRAME_END"])
+          k = max(1, min(int(os.environ["SHARDS"]), fe - fs + 1))
+          total = fe - fs + 1
+          base, rem = divmod(total, k)
+
+          shards = []
+          cur = fs
+          for i in range(k):
+              count = base + (1 if i < rem else 0)
+              start = cur
+              end = cur + count - 1
+              shards.append({"index": f"{i+1:02d}", "start": start, "end": end})
+              cur = end + 1
+
+          print("Shards:", json.dumps(shards))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={json.dumps({'shard': shards})}\n")
+          PY
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender 5.0.1
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../blender-5.0.1
+          key: blender-5.0.1-linux-x64-v1
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            xz-utils curl xvfb libegl1 libgl1 libxi6 libxrender1 \
+            libxxf86vm1 libxfixes3 libsm6 libxkbcommon0 libgomp1
+
+      - name: Install Blender 5.0.1 (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL1="https://download.blender.org/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          URL2="https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          curl -fSL --retry 3 "$URL1" -o /tmp/blender.tar.xz || curl -fSL --retry 3 "$URL2" -o /tmp/blender.tar.xz
+          mkdir -p "${{ github.workspace }}/../blender-5.0.1"
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C "${{ github.workspace }}/../blender-5.0.1"
+          rm -f /tmp/blender.tar.xz
+
+      - name: Render shard ${{ matrix.shard.index }} (frames ${{ matrix.shard.start }}-${{ matrix.shard.end }})
+        env:
+          RENDER_ENGINE: ${{ inputs.engine }}
+          RENDER_RESOLUTION: ${{ inputs.resolution }}
+          RENDER_SAMPLES: ${{ inputs.samples }}
+          RENDER_FPS: ${{ inputs.fps }}
+          RENDER_OUT_PREFIX: ${{ github.workspace }}/frames/frame_
+        run: |
+          set -euo pipefail
+          mkdir -p frames
+          CMD=("${{ github.workspace }}/../blender-5.0.1/blender" --background "${{ inputs.blend_file }}" --python scripts/render_override.py -s "${{ matrix.shard.start }}" -e "${{ matrix.shard.end }}" -a)
+          if [ "${{ inputs.engine }}" = "BLENDER_EEVEE" ]; then
+            xvfb-run -a "${CMD[@]}"
+          else
+            "${CMD[@]}"
+          fi
+          ls -1 frames/*.png | wc -l
+
+      - name: Upload rendered frames shard ${{ matrix.shard.index }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: frames-shard-${{ matrix.shard.index }}
+          path: frames/*.png
+          retention-days: 1
+          if-no-files-found: error
+
+  merge:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all rendered frame shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: frames-shard-*
+          path: all_frames
+          merge-multiple: true
+
+      - name: Encode MP4 with ffmpeg
+        env:
+          FPS: ${{ inputs.fps }}
+          FRAME_START: ${{ inputs.frame_start }}
+          OUTPUT_NAME: ${{ inputs.output_name }}
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          COUNT=$(ls -1 all_frames/frame_*.png | wc -l)
+          echo "Merged frame count: $COUNT"
+          ffmpeg -y \
+            -framerate "$FPS" \
+            -start_number "$FRAME_START" \
+            -i "all_frames/frame_%04d.png" \
+            -c:v libx264 \
+            -pix_fmt yuv420p \
+            -crf 18 \
+            -movflags +faststart \
+            "${OUTPUT_NAME}.mp4"
+          SIZE=$(du -h "${OUTPUT_NAME}.mp4" | cut -f1)
+          {
+            echo "## Blender Cloud Render Complete"
+            echo "- **Output**: \`${OUTPUT_NAME}.mp4\` ($SIZE)"
+            echo "- **Frames**: $COUNT (\`${{ inputs.frame_start }}-${{ inputs.frame_end }}\` @ \`${FPS} fps\`)"
+            echo "- **Settings**: \`${{ inputs.engine }}\` · \`${{ inputs.resolution }}\` · \`${{ inputs.samples }} samples\` · \`${{ inputs.shards }} shards\`"
+            echo "- **Scene**: \`${{ inputs.blend_file }}\`"
+            echo ""
+            echo "Download the MP4 from the **Artifacts** section below."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload final MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.output_name }}-mp4
+          path: ${{ inputs.output_name }}.mp4
+          retention-days: 14
+          if-no-files-found: error
