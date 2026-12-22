@@ -164,6 +164,8 @@ jobs:
   merge:
     needs: render
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download all rendered frame shards
         uses: actions/download-artifact@v4
@@ -172,17 +174,21 @@ jobs:
           path: all_frames
           merge-multiple: true
 
-      - name: Encode MP4 with ffmpeg
+      - name: Encode MP4 with ffmpeg and publish Release
         env:
+          GH_TOKEN: ${{ github.token }}
           FPS: ${{ inputs.fps }}
           FRAME_START: ${{ inputs.frame_start }}
           OUTPUT_NAME: ${{ inputs.output_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           sudo apt-get -qq update
           sudo apt-get -qq install -y --no-install-recommends ffmpeg
           COUNT=$(ls -1 all_frames/frame_*.png | wc -l)
           echo "Merged frame count: $COUNT"
+          MP4="${OUTPUT_NAME}.mp4"
           ffmpeg -y \
             -framerate "$FPS" \
             -start_number "$FRAME_START" \
@@ -191,16 +197,29 @@ jobs:
             -pix_fmt yuv420p \
             -crf 18 \
             -movflags +faststart \
-            "${OUTPUT_NAME}.mp4"
-          SIZE=$(du -h "${OUTPUT_NAME}.mp4" | cut -f1)
+            "$MP4"
+          SIZE=$(du -h "$MP4" | cut -f1)
+          TAG="render-${OUTPUT_NAME}-${RUN_NUMBER}"
+          RELEASE_TITLE="${OUTPUT_NAME} (#${RUN_NUMBER})"
+          NOTES=$(printf "Blender Cloud Render #%s\n- Frames: %s (%s-%s @ %s fps)\n- Settings: %s · %s · %s samples · %s shards\n- Scene: %s" \
+            "$RUN_NUMBER" "$COUNT" "${{ inputs.frame_start }}" "${{ inputs.frame_end }}" "$FPS" \
+            "${{ inputs.engine }}" "${{ inputs.resolution }}" "${{ inputs.samples }}" "${{ inputs.shards }}" \
+            "${{ inputs.blend_file }}")
+          gh release create "$TAG" "$MP4" \
+            -R "$REPO" \
+            --title "$RELEASE_TITLE" \
+            --notes "$NOTES"
+          DIRECT_URL="https://github.com/${REPO}/releases/download/${TAG}/${MP4}"
+          RELEASE_URL="https://github.com/${REPO}/releases/tag/${TAG}"
           {
-            echo "## Blender Cloud Render Complete"
-            echo "- **Output**: \`${OUTPUT_NAME}.mp4\` ($SIZE)"
+            echo "## 🎬 Blender Cloud Render Complete"
+            echo ""
+            echo "### [⬇️ ดาวน์โหลดวิดีโอ ${MP4} (${SIZE})](${DIRECT_URL})"
+            echo ""
+            echo "- **หน้า Release (กดเล่น/โหลดบนแอป GitHub Mobile ได้เลย):** ${RELEASE_URL}"
             echo "- **Frames**: $COUNT (\`${{ inputs.frame_start }}-${{ inputs.frame_end }}\` @ \`${FPS} fps\`)"
             echo "- **Settings**: \`${{ inputs.engine }}\` · \`${{ inputs.resolution }}\` · \`${{ inputs.samples }} samples\` · \`${{ inputs.shards }} shards\`"
             echo "- **Scene**: \`${{ inputs.blend_file }}\`"
-            echo ""
-            echo "Download the MP4 from the **Artifacts** section below."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload final MP4 artifact
