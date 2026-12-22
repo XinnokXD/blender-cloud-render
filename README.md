@@ -11,7 +11,7 @@ Upload a `.blend` file to `scenes/`, trigger the workflow from mobile or desktop
    - `resolution`: `1280x720`, `1920x1080`, or `960x540`
    - `samples`: `16` (fast), `32` (balanced), `48`–`64` (ultra)
    - `shards`: `6`, `12`, or `18` parallel machines
-3. Close the browser/phone and check back later → download **`<output_name>-mp4`** under **Artifacts**.
+3. Close the browser/phone and check back later → tap the **direct `.mp4` download button** at the top of the Actions run summary (or in the **Releases** tab — no `.zip` unzipping needed, and never expires!). The `.mp4` is also saved as an **Artifact** (`<output_name>-mp4`) for 14 days.
 
 ## Included scenes
 - `scenes/forest_animated_v2.blend` — Stylized low-poly animated forest (144 frames @ 24 fps, golden-to-azure sky, campfire, tent, pond, fireflies, gliding birds, gentle ±8° camera arc).
