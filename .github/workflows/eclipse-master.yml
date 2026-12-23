@@ -1,0 +1,56 @@
+name: Trinity Rift II - Thai master
+on:
+  push:
+    branches: ['render/trinity-eclipse-120s']
+    paths: ['audio/eclipse-th.m4a']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  finish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51459275902
+          pattern: eclipse-pair-*
+          merge-multiple: true
+          path: parts
+      - name: Assemble 36 camera reels and Thai soundtrack
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          for i in $(seq -w 0 35); do
+            f="parts/part$i.mp4"
+            test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$f")" = 80
+            printf "file '%s'\nduration 3.333333\n" "$f" >> clips.txt
+          done
+          out=Eclipse_II_TH.mp4
+          ffmpeg -v error -xerror -f concat -safe 0 -i clips.txt -i audio/eclipse-th.m4a -i subtitles/Eclipse.th.srt \
+            -map 0:v:0 -map 1:a:0 -map 2:s:0 -c:v copy -c:a copy -c:s mov_text \
+            -metadata title="TRINITY RIFT II • มังกรกลืนตะวัน" -metadata comment="Fictional animated fight. Original synthetic Thai performances." \
+            -metadata:s:a:0 language=tha -metadata:s:s:0 language=tha -disposition:s:0 0 -movflags +faststart "$out"
+          ffprobe -v error -show_streams -count_frames -of json "$out" > streams.json
+          python3 - <<'PY'
+          import json
+          v,a,s=json.load(open("streams.json"))["streams"]
+          print(v["nb_read_frames"],v["duration"],a["duration"],s["codec_name"])
+          assert v["nb_read_frames"]=="2880" and v["width"]==1280 and v["height"]==720
+          assert abs(float(v["duration"])-120)<.005 and abs(float(a["duration"])-120)<.03
+          assert a["channels"]==2 and s["codec_name"]=="mov_text"
+          PY
+          ffmpeg -v error -xerror -i "$out" -map 0:v -map 0:a -f null -
+          sha256sum "$out" > SHA256SUMS.txt
+      - name: Release final film
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create trinity-rift-ii-eclipse-v1 Eclipse_II_TH.mp4 SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --title "TRINITY RIFT II • มังกรกลืนตะวัน" \
+            --notes "แอนิเมชันแฟนตาซีสมมติ ตัวละครและบทพากย์สร้างขึ้นเพื่อเรื่องนี้ ใช้เสียงสังเคราะห์ภาษาไทย ภาพมีแสงวาบช่วงต่อสู้ | Blender Cycles • 120 s • 720p24 • Thai stereo & optional Thai subtitles"
