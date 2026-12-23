@@ -1,0 +1,91 @@
+name: Trinity Rift II - Eclipse | picture
+on:
+  push:
+    branches: ['render/trinity-eclipse-120s']
+    paths: ['scenes/Eclipse_120s.blend']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 220
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender 5.0.1
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../blender-5.0.1
+          key: blender-5.0.1-linux-x64-v1
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            ffmpeg xz-utils curl xvfb libegl1 libgl1 libxi6 libxrender1 \
+            libxxf86vm1 libxfixes3 libsm6 libxkbcommon0 libgomp1
+
+      - name: Install Blender 5.0.1 (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL1="https://download.blender.org/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          URL2="https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          curl -fsSL --max-time 220 --retry 3 "$URL1" -o /tmp/blender.tar.xz || curl -fsSL --max-time 220 --retry 3 "$URL2" -o /tmp/blender.tar.xz
+          mkdir -p "${{ github.workspace }}/../blender-5.0.1"
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C "${{ github.workspace }}/../blender-5.0.1"
+          rm -f /tmp/blender.tar.xz
+
+      - name: Render paired reels in Cycles
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          mkdir -p frames
+          cat > /tmp/quality.py <<'PY'
+          import bpy, os
+          s = bpy.context.scene
+          s.render.engine = 'CYCLES'
+          s.cycles.device = 'CPU'
+          s.render.threads_mode = 'AUTO'
+          s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = 1280, 720, 100
+          s.render.image_settings.file_format = 'PNG'
+          s.render.image_settings.color_mode = 'RGB'
+          s.render.image_settings.compression = 12
+          s.render.filepath = os.path.abspath('frames') + '/rift_'
+          s.cycles.samples = 8
+          s.cycles.max_bounces = 1
+          s.cycles.diffuse_bounces = 1
+          s.cycles.glossy_bounces = 1
+          s.cycles.use_adaptive_sampling = True
+          s.cycles.adaptive_min_samples = 4
+          s.cycles.adaptive_threshold = .046
+          s.cycles.use_denoising = True
+          s.cycles.denoiser = 'OPENIMAGEDENOISE'
+          s.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+          s.render.use_persistent_data = True
+          assert s.render.fps == 24 and s.frame_end == 2880
+          PY
+          for reel in "$PART" "$((35-PART))"; do
+            first=$((reel * 80 + 1))
+            last=$((first + 79))
+            "${{ github.workspace }}/../blender-5.0.1/blender" -b scenes/Eclipse_120s.blend --python-exit-code 1 -P /tmp/quality.py -s "$first" -e "$last" -a
+            test "$(ls frames/*.png | wc -l)" = 80
+            out=$(printf 'part%02d.mp4' "$reel")
+            ffmpeg -v error -framerate 24 -start_number "$first" -i 'frames/rift_%04d.png' -frames:v 80 -pix_fmt yuv420p -c:v libx264 -crf 14 -preset medium -g 80 -bf 2 "$out"
+            test "$(ffprobe -v error -select_streams v:0 -show_entries stream=nb_frames -of csv=p=0 "$out")" = 80
+            find frames -type f -name 'rift_*.png' -delete
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eclipse-pair-${{ matrix.part }}
+          path: 'part*.mp4'
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
