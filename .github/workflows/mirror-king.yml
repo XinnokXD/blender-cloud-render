@@ -1,0 +1,116 @@
+name: Trinity Rift III - The Mirror King | Thai 120s
+on:
+  push:
+    branches: ['render/trinity-iii-mirror-king']
+    paths: ['scenes/MirrorKing.blend']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender 5.0.1
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../blender-5.0.1
+          key: blender-5.0.1-linux-x64-v1
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            ffmpeg xz-utils curl xvfb libegl1 libgl1 libxi6 libxrender1 \
+            libxxf86vm1 libxfixes3 libsm6 libxkbcommon0 libgomp1
+
+      - name: Install Blender 5.0.1 (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL1="https://download.blender.org/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          URL2="https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          curl -fsSL --max-time 220 --retry 3 "$URL1" -o /tmp/blender.tar.xz || curl -fsSL --max-time 220 --retry 3 "$URL2" -o /tmp/blender.tar.xz
+          mkdir -p "${{ github.workspace }}/../blender-5.0.1"
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C "${{ github.workspace }}/../blender-5.0.1"
+          rm -f /tmp/blender.tar.xz
+
+      - name: Render ink sequence
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          first=$((PART*160+1))
+          last=$((first+159))
+          mkdir -p frames
+          out=$(printf 'part%02d' "$PART")
+          cat >/tmp/ink.py <<'PY'
+          import bpy
+          s=bpy.context.scene
+          assert s.frame_end==2880 and s.render.fps==24 and s.render.resolution_percentage==100
+          s.cycles.device='CPU'
+          s.render.threads_mode='AUTO'
+          for obj in list(s.objects):
+              if obj.type=='GREASEPENCIL' and obj.name.startswith('Ink.Brushwork'):
+                  bpy.data.objects.remove(obj,do_unlink=True)
+          PY
+          start=$(date +%s%3N)
+          "${{ github.workspace }}/../blender-5.0.1/blender" -b scenes/MirrorKing.blend --python-exit-code 1 -P /tmp/ink.py -o "$PWD/frames/cel_####" -F PNG -s "$first" -e "$last" -a > /tmp/cycles.log 2>&1 || { tail -50 /tmp/cycles.log; exit 1; }
+          stop=$(date +%s%3N)
+          echo "$start $stop" | tee "$out.ms"
+          grep 'Time: .*Saving:' /tmp/cycles.log | tail -16 || true
+          test "$(ls frames/*.png | wc -l)" = 160
+          ffmpeg -v error -xerror -framerate 24 -start_number "$first" -i 'frames/cel_%04d.png' -frames:v 160 -c:v libx264 -crf 16 -pix_fmt yuv420p -preset medium -g 48 -bf 2 "$out.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ink-${{ matrix.part }}
+          path: |
+            part*.mp4
+            part*.ms
+          retention-days: 3
+  finish:
+    needs: render
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ink-*
+          path: parts
+          merge-multiple: true
+      - name: Assemble picture and stereo mix
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          for i in $(seq -w 0 17); do printf "file 'parts/part%s.mp4'\nduration 6.666667\n" "$i"; done >clips.txt
+          ffmpeg -v error -xerror -f concat -safe 0 -i clips.txt -i audio/mirror.m4a -map 0:v -map 1:a -c copy -movflags +faststart Mirror_King_III_TH.mp4
+          ffprobe -v error -count_frames -show_streams -of json Mirror_King_III_TH.mp4 > probe.json
+          python3 - <<'PY'
+          import json,glob
+          v,a=json.load(open('probe.json'))['streams']
+          assert int(v['nb_read_frames'])==2880 and v['width']==1280 and v['height']==720
+          assert all(abs(float(k['duration'] )-120)<.025 for k in [v,a])
+          t=[list(map(int,open(p).read().split())) for p in sorted(glob.glob('parts/*.ms'))]
+          assert len(t)==18
+          d=[(b-a)/1000 for a,b in t]
+          res=dict(blender='5.0.1',renderer='Cycles CPU',fps=24,frames=2880,parts=18,frames_per_part=160,samples=3,part_seconds=d,slowest_part_s=max(d),aggregate_seconds_per_frame=round(sum(d)/2880,4),first_start_to_last_end_s=(max(b for a,b in t)-min(a for a,b in t))/1000)
+          print(res)
+          json.dump(res,open('times.json','w'),indent=2)
+          PY
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create trinity-iii-mirror-king-v1 Mirror_King_III_TH.mp4 times.json audio/MirrorKing.th.srt --target "$GITHUB_SHA" --title 'TRINITY RIFT III • ราชันกระจกกลืนภพ' --notes 'Original animated fantasy • Synthetic Thai dialogue • 1280 × 720 | 24 fps | Cel-shaded 3D and Grease Pencil animation | Stereo. Timings include Blender startup in each of 18 jobs.' --latest=true
+
