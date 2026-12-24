@@ -1,0 +1,73 @@
+name: Trinity Rift III Mirror King • mirror-cast
+on:
+  push:
+    branches: ['render/trinity-iii-mirror-king']
+    paths: ['.github/workflows/mirror-cast.yml']
+permissions:
+  contents: read
+jobs:
+  audition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Render isolated Thai dialogue
+        env:
+          KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -u - <<'PY'
+          import os,urllib.request,urllib.error,json,base64,time,io,wave,pathlib,sys
+          key=os.environ['KEY']
+          assert key
+          target=pathlib.Path('takes')
+          target.mkdir(exist_ok=True)
+          api='https://generativelanguage.googleapis.com/v1beta/'
+          def send(path,body=None):
+           req=urllib.request.Request(api+path,data=None if body is None else json.dumps(body).encode(),headers={'x-goog-api-key':key,'Content-Type':'application/json'})
+           with urllib.request.urlopen(req,timeout=95) as f:return json.load(f)
+          models=[i['name'].split('/')[-1] for i in send('models?pageSize=500')['models'] if 'tts' in i['name'].lower()]
+          print('TTS models available',models,flush=True)
+          model=next((m for m in ['gemini-3.1-flash-tts-preview','gemini-2.5-flash-preview-tts','gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts'] if m in models),None)
+          if not model:raise SystemExit('No listed Flash TTS model')
+          cast=[["D0","Charon","ขอบใจ ที่ปล่อยข้าออกมา","smooth deep sinister smiling whisper Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["B0","Puck","อ้าว ยังไม่จบอีกเหรอวะ","wry, annoyed deadpan retort Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["D1","Charon","โลกในกระจก เป็นของข้า!","fierce regal command Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["A3","Fenrir","แรงโน้มถ่วง จงคุกเข่า!","explosive fierce attack shout Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["B3","Puck","งั้นลองตามเงาฉันให้ทันสิ","bright fast cocky mocking male Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["D2","Charon","ข้าเห็น ข้าก็เลียนแบบได้","grinning villain, cold menace Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["C3","Orus","มันลอกได้แค่สิ่งที่เห็น","calm low tactical realization Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["C4","Orus","ได้ยินสองครั้ง ลงมือเลย","decisive male commander, short and clipped Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["D3","Charon","กางอาณาเขต โลกาสะท้อนสูญ!","huge dark king, explosive battle cry Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["B4","Puck","งั้นก็ปิดไฟซะ","smiling then turns ice cold Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["A4","Fenrir","ฝากด้วยนะ เสี่ย!","quick warm and urgent Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["A5","Fenrir","ตรีภพพิพากษา สวรรค์ดับสูญ!","powerful rhythmic fast unison battle shout in two beats. No long pauses. Aim 3 seconds. Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["B5","Puck","ตรีภพพิพากษา สวรรค์ดับสูญ!","powerful rhythmic fast unison battle shout in two beats. No long pauses. Aim 3 seconds. Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["C5","Orus","ตรีภพพิพากษา สวรรค์ดับสูญ!","powerful rhythmic fast unison battle shout in two beats. No long pauses. Aim 3 seconds. Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["B6","Puck","เสี่ย วันนี้เงียบจังนะ","casual teasing, tired after a battle Native Thai. Urgent tight delivery, no added words, no drawn out vowels."],["C6","Orus","เฮ้ย หันกลับมาดิวะ!","really desperate, yell for help, rapid and panicked Native Thai. Urgent tight delivery, no added words, no drawn out vowels."]]
+          def render(voice,line,style):
+           style="Native Thai (th-TH), dramatic anime dialogue in natural standard central Thai at 1.0x speed. Dry isolated close studio mic, no effects. "+style
+           if '3.8-' in model:
+            r=send('interactions',dict(model=model,input=[dict(type='user_input',content=[dict(type='text',text=line,annotations=[dict(type='speech_metadata',style=style)])])],response_format=dict(type='audio'),generation_config=dict(speech_config=[dict(voice=voice)])))
+            wav=base64.b64decode(next(it['data'] for step in r['steps'] if step['type']=='model_output' for it in step['content'] if it['type']=='audio'))
+           else:
+            config=dict(responseModalities=['AUDIO'],speechConfig=dict(languageCode='th-TH',voiceConfig=dict(prebuiltVoiceConfig=dict(voiceName=voice))))
+            r=send('models/'+model+':generateContent',dict(contents=[dict(parts=[dict(text=style+" Speak only the following Thai line exactly, without reading directions:\n"+line)])],generationConfig=config))
+            data=next(k['inlineData'] for k in r['candidates'][0]['content']['parts'] if 'inlineData' in k)
+            wav=base64.b64decode(data['data'])
+           if wav[:4]==b'RIFF':
+            with wave.open(io.BytesIO(wav)) as f:
+             assert f.getnchannels()==1 and f.getframerate()==24000 and f.getsampwidth()==2
+             wav=f.readframes(f.getnframes())
+           assert 14400<len(wav)<48000*16
+           return wav,r.get('usageMetadata',r.get('usage',{}))
+          for j,(n,voice,line,style) in enumerate(cast):
+           for attempt in range(3):
+            try:
+             pcm,usage=render(voice,line,style)
+             break
+            except urllib.error.HTTPError as e:
+             status=e.code
+             msg=json.loads(e.read()).get('error',{}).get('message','').replace(key,'[redacted]')
+             print(n,'HTTP',status,msg[:220],flush=True)
+             if status not in (429,500,503,504) or attempt==2:sys.exit(1)
+             time.sleep(45)
+           with wave.open(str(target/(n+'.wav')),'wb') as f:
+            f.setparams((1,2,24000,0,'NONE','not compressed'))
+            f.writeframes(pcm)
+           print(n,model,voice,round(len(pcm)/48000,3),flush=True)
+           (target/(n+'.json')).write_text(json.dumps(dict(id=n,voice=voice,model=model,usage=usage)))
+           if j<len(cast)-1:time.sleep(10)
+          PY
+      - name: Store dialogue takes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mirror-cast
+          path: takes/
+          retention-days: 1
+          if-no-files-found: warn
