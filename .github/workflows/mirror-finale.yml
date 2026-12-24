@@ -1,0 +1,73 @@
+name: Trinity Rift III Mirror King • mirror-finale
+on:
+  push:
+    branches: ['render/trinity-iii-mirror-king']
+    paths: ['.github/workflows/mirror-finale.yml']
+permissions:
+  contents: read
+jobs:
+  audition:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Render isolated Thai dialogue
+        env:
+          KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -u - <<'PY'
+          import os,urllib.request,urllib.error,json,base64,time,io,wave,pathlib,sys
+          key=os.environ['KEY']
+          assert key
+          target=pathlib.Path('takes')
+          target.mkdir(exist_ok=True)
+          api='https://generativelanguage.googleapis.com/v1beta/'
+          def send(path,body=None):
+           req=urllib.request.Request(api+path,data=None if body is None else json.dumps(body).encode(),headers={'x-goog-api-key':key,'Content-Type':'application/json'})
+           with urllib.request.urlopen(req,timeout=95) as f:return json.load(f)
+          models=[i['name'].split('/')[-1] for i in send('models?pageSize=500')['models'] if 'tts' in i['name'].lower()]
+          print('TTS models available',models,flush=True)
+          model=next((m for m in ['gemini-2.5-flash-preview-tts','gemini-3.1-flash-tts-preview','gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts'] if m in models),None)
+          if not model:raise SystemExit('No listed Flash TTS model')
+          cast=[["C6","Orus","เฮ้ย! หันกลับมาดิวะ!","Urgent adult man calling out to his friends through a thick glass window. Project clearly, two seconds."],["B7","Puck","ตรีภพพิพากษา! สวรรค์ดับสูญ!","Two emphatic shouts, dramatic, hold final syllable. Aim 3 full seconds, medium speed."],["A7","Fenrir","ตรีภพพิพากษา สวรรค์ดับสูญ!","A fierce powerful shout in two rapid beats, 2.8 seconds."]]
+          def render(voice,line,style):
+           style="Native Thai (th-TH), dramatic anime dialogue in natural standard central Thai at 1.0x speed. Dry isolated close studio mic, no effects. "+style
+           if '3.8-' in model:
+            r=send('interactions',dict(model=model,input=[dict(type='user_input',content=[dict(type='text',text=line,annotations=[dict(type='speech_metadata',style=style)])])],response_format=dict(type='audio'),generation_config=dict(speech_config=[dict(voice=voice)])))
+            wav=base64.b64decode(next(it['data'] for step in r['steps'] if step['type']=='model_output' for it in step['content'] if it['type']=='audio'))
+           else:
+            config=dict(responseModalities=['AUDIO'],speechConfig=dict(languageCode='th-TH',voiceConfig=dict(prebuiltVoiceConfig=dict(voiceName=voice))))
+            r=send('models/'+model+':generateContent',dict(contents=[dict(parts=[dict(text=style+" Speak only the following Thai line exactly, without reading directions:\n"+line)])],generationConfig=config))
+            data=next(k['inlineData'] for k in r['candidates'][0]['content']['parts'] if 'inlineData' in k)
+            wav=base64.b64decode(data['data'])
+           if wav[:4]==b'RIFF':
+            with wave.open(io.BytesIO(wav)) as f:
+             assert f.getnchannels()==1 and f.getframerate()==24000 and f.getsampwidth()==2
+             wav=f.readframes(f.getnframes())
+           assert 14400<len(wav)<48000*16
+           return wav,r.get('usageMetadata',r.get('usage',{}))
+          for j,(n,voice,line,style) in enumerate(cast):
+           for attempt in range(3):
+            try:
+             pcm,usage=render(voice,line,style)
+             break
+            except urllib.error.HTTPError as e:
+             status=e.code
+             msg=json.loads(e.read()).get('error',{}).get('message','').replace(key,'[redacted]')
+             print(n,'HTTP',status,msg[:750],flush=True)
+             if "PerDay" in msg or status not in (429,500,503,504) or attempt==2:sys.exit(1)
+             time.sleep(45)
+           with wave.open(str(target/(n+'.wav')),'wb') as f:
+            f.setparams((1,2,24000,0,'NONE','not compressed'))
+            f.writeframes(pcm)
+           print(n,model,voice,round(len(pcm)/48000,3),flush=True)
+           (target/(n+'.json')).write_text(json.dumps(dict(id=n,voice=voice,model=model,usage=usage)))
+           if j<len(cast)-1:time.sleep(21)
+          PY
+      - name: Store dialogue takes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mirror-finale
+          path: takes/
+          retention-days: 1
+          if-no-files-found: warn
