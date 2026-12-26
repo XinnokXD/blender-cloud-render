@@ -1,0 +1,72 @@
+name: Wat Rong Khun | Assemble with distributed aerial frames
+on:
+  push:
+    branches: ['render/white-temple-light']
+    paths: ['films/white-temple/air-cut.txt']
+permissions:
+  actions: write
+  contents: write
+jobs:
+  finish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51904898228
+          pattern: light-*
+          path: parts
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51912789104
+          pattern: bird-*
+          path: air
+          merge-multiple: true
+      - name: Assemble picture and stereo mix
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends ffmpeg
+          for i in $(seq -w 0 17); do
+            if [ "$i" = 12 ]; then
+              for j in $(seq 0 7);do printf "file 'air/air%s.mp4'\nduration 0.833333\n" "$j";done
+            else
+              printf "file 'parts/part%s.mp4'\nduration 6.666667\n" "$i"
+            fi
+          done >clips.txt
+          ffmpeg -v error -xerror -f concat -safe 0 -i clips.txt -i films/white-temple/Light.m4a -map 0:v -map 1:a -c copy -movflags +faststart Wat_Rong_Khun.mp4
+          ffprobe -v error -count_frames -show_streams -of json Wat_Rong_Khun.mp4 > probe.json
+          python3 - <<'PY'
+          import json,glob
+          v,a=json.load(open('probe.json'))['streams']
+          assert int(v['nb_read_frames'])==2880 and v['width']==1536 and v['height']==648
+          assert all(abs(float(k['duration'] )-120)<.025 for k in [v,a])
+          t=[list(map(int,open(p).read().split())) for p in [f'parts/part{i:02}.ms' for i in range(12)]+sorted(glob.glob('air/*.ms'))+[f'parts/part{i:02}.ms' for i in range(13,18)]]
+          assert len(t)==25
+          d=[(b-a)/1000 for a,b in t]
+          res=dict(blender='5.0.1',renderer='Cycles CPU',fps=24,frames=2880,parts=25,frames_per_part=[160]*12+[20]*8+[160]*5,samples=5,part_seconds=d,slowest_part_s=max(d),aggregate_seconds_per_frame=round(sum(d)/2880,4),first_start_to_last_end_s=(max(b for a,b in t)-min(a for a,b in t))/1000)
+          print(res)
+          json.dump(res,open('times.json','w'),indent=2)
+          PY
+      - name: Publish full resolution film
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view wat-rong-khun-light-v1 >/dev/null 2>&1; then exit 0; fi
+          gh release create wat-rong-khun-light-v1 Wat_Rong_Khun.mp4 times.json --target "$GITHUB_SHA" --title 'วัดร่องขุ่น • The Shape of Light' --notes 'An artistic 3D interpretation of Wat Rong Khun, Chiang Rai. Two minutes of light, water and architecture. Original instrumental score and environmental sound design. Blender 5.0.1, 1536 × 648 at 24 fps, stereo. Sky panoramas by Poly Haven (CC0). Noto Serif Thai distributed under the SIL OFL.' --latest=true
+
+
+      - name: Retire only the superseded in-progress render after successful publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          run="repos/XinnokXD/blender-cloud-render/actions/runs/51904898228"
+          prior=$(gh api "$run" --jq '[.head_sha,.status] | join(" ")')
+          if [ "$prior" = "8449f3c699fdfb457968a9b5d0f513562846c841 in_progress" ]; then
+            gh api -X POST "$run/cancel" || echo 'Original render already finishing'
+          fi
