@@ -1,0 +1,73 @@
+name: Wat Rong Khun | Aerial safety pass
+on:
+  push:
+    branches: ['render/white-temple-light']
+    paths: ['films/white-temple/air.sh']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0,1,2,3,4,5,6,7]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender 5.0.1
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../blender-5.0.1
+          key: blender-5.0.1-linux-x64-v1
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            ffmpeg fonts-dejavu-core xz-utils curl xvfb libegl1 libgl1 libxi6 libxrender1 \
+            libxxf86vm1 libxfixes3 libsm6 libxkbcommon0 libgomp1
+
+      - name: Install Blender 5.0.1 (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL1="https://download.blender.org/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          URL2="https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          curl -fsSL --max-time 220 --retry 3 "$URL1" -o /tmp/blender.tar.xz || curl -fsSL --max-time 220 --retry 3 "$URL2" -o /tmp/blender.tar.xz
+          mkdir -p "${{ github.workspace }}/../blender-5.0.1"
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C "${{ github.workspace }}/../blender-5.0.1"
+          rm -f /tmp/blender.tar.xz
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51904898228
+          name: temple-model
+          path: films/white-temple
+      - name: Render 20 frames in the aerial shot
+        env:
+          I: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          first=$((1921+I*20))
+          last=$((first+19))
+          mkdir -p frames
+          start=$(date +%s%3N)
+          "$PWD/../blender-5.0.1/blender" -b films/white-temple/WhiteTemple.blend --python-exit-code 1 -o "$PWD/frames/cel_####" -F PNG -s "$first" -e "$last" -a >/tmp/cycles.log 2>&1 || { tail -25 /tmp/cycles.log; exit 1; }
+          stop=$(date +%s%3N)
+          echo "$start $stop" | tee "air$I.ms"
+          test "$(ls frames/*.png | wc -l)" = 20
+          bash films/white-temple/air.sh "$first" "air$I"
+          ffprobe -v error -show_entries stream=duration,nb_frames,avg_frame_rate "air$I.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bird-${{ matrix.part }}
+          path: |
+            air*.mp4
+            air*.ms
+          retention-days: 4
