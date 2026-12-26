@@ -1,0 +1,1 @@
+Remove coincident paving faces at the first step, stairs and circular beds.
