@@ -1,0 +1,18 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1536
+PlayResY: 648
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Temple,Noto Serif Thai,98,&H00F4FBFF,&H00FFFFFF,&H880F0B04,&H850D0B06,0,0,0,0,100,100,0,0,1,0.6,1,5,0,0,0,1
+Style: Location,DejaVu Serif,21,&H00DAF3FF,&H00FFFFFF,&H8017110C,&H880D0B06,0,0,0,0,100,100,5,0,1,0.4,1,5,0,0,0,1
+
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+Dialogue: 0,0:00:01.00,0:00:07.90,Temple,,0,0,0,,{\fad(1250,1400)\pos(768,300)\blur12\bord7\shad0\1a&HFF&\3a&H66&}วัดร่องขุ่น
+Dialogue: 1,0:00:01.00,0:00:07.90,Temple,,0,0,0,,{\fad(1250,1400)\pos(768,300)}วัดร่องขุ่น
+Dialogue: 0,0:00:01.60,0:00:07.80,Location,,0,0,0,,{\fad(1250,1400)\pos(768,361)\blur6\bord4\shad0\1a&HFF&\3a&H66&}WAT RONG KHUN    /    CHIANG RAI
+Dialogue: 1,0:00:01.60,0:00:07.80,Location,,0,0,0,,{\fad(1250,1400)\pos(768,361)}WAT RONG KHUN    /    CHIANG RAI

@@ -5,7 +5,7 @@ from mathutils import Vector as V
 D=os.path.dirname(os.path.abspath(__file__));os.chdir(D)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s=bpy.context.scene;s.render.engine='CYCLES';s.render.resolution_x=1536;s.render.resolution_y=648;s.render.resolution_percentage=100;s.render.fps=24;s.frame_start=1;s.frame_end=2880
-s.cycles.samples=6;s.cycles.use_denoising=bpy.app.version[0]>=5;s.cycles.use_adaptive_sampling=False
+s.cycles.samples=5;s.cycles.use_denoising=bpy.app.version[0]>=5;s.cycles.use_adaptive_sampling=False
 s.cycles.max_bounces=2;s.cycles.diffuse_bounces=0;s.cycles.glossy_bounces=2;s.cycles.transmission_bounces=0
 s.cycles.sample_clamp_indirect=6;s.render.use_persistent_data=True
 s.view_settings.view_transform='AgX';s.view_settings.look='AgX - Medium High Contrast';s.view_settings.exposure=.02

@@ -141,3 +141,12 @@ for j in range(7):
    a=U(-pi/2,pi/2);r=sqrt(U(.02,1));x=d*(1.16+4.63*r*cos(a));y=-31.46+4.08*r*sin(a);sc=U(.54,1.08)
    b=duplicate(o,(x,y,.32),U(0,6.28),(sc,sc,sc*U(.76,1.43)))
    b.rotation_euler.x=U(-.5,.5);b.rotation_euler.y=U(-.48,.48)
+# Carved flame epaulets at the bridge piers
+for d in [-1,1]:
+ for y in [-26,-20,-15,-10]:
+  h=deck(y)+1.03
+  for j in range(3):
+   x=d*(bw(y)+.17+.236*j)
+   flame(x,y,h-.49,d,1.88-.18*j,.169,1)
+   scroll((x,y-.15,h+.05),.23,d,0)
+put('Naga wings')

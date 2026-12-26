@@ -149,3 +149,19 @@ for d in [-1,1]:
    for i in range(10):flame((a+(b-a)*i/9)*d,y,z-i*1.94/9,d,.64,.105,0)
    flame(b*d,y,z-2,d,1.91,.246,1)
 put('Cascading side eaves')
+# Curved layered eyelids under the porch. Each small relief catches a separate shadow.
+for sign in (-1,1):
+ for j in range(3):
+  P=bez([(sign*3.38,-5.47,5.7-j*.14),(sign*3.39,-5.49,7.81-j*.17),(sign*.81,-5.49,6.9-j*.16),(0,-5.5,8.74-j*.18)],27)
+  pipe(P,.086 if j!=1 else .051,0 if j!=1 else 2,8)
+  if j==2:
+   for a in range(3,23,2):
+    p=P[a]
+    pipe([p,p+V((0,-.015,-.19)),p+V((-.07*sign,-.068,-.49))],[.128,.106,.002],0,7)
+ for i in range(9):
+  z=6.35+i*.147
+  scroll((sign*(2.97-.048*i),-5.631,z),.162,sign,0,0,-.88)
+ for j in range(13):
+  p=V((sign*(j+.28)*.235,-5.71,7.67+.072*sin(j*.5)))
+  egg(p,(.089,.083,.083),2,7,4)
+put('Pearl swags above the porch')
