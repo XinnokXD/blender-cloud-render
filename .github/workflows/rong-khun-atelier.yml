@@ -1,0 +1,144 @@
+name: Wat Rong Khun | Atelier II | stills
+on:
+  push:
+    branches: ['model/rong-khun-atelier']
+    paths: ['architecture/rong-khun/launch.txt']
+permissions:
+  contents: read
+jobs:
+  sculpt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender 5.0.1
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../blender-5.0.1
+          key: blender-5.0.1-linux-x64-v1
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            xz-utils curl libegl1 libgl1 libxi6 libxrender1 \
+            libxxf86vm1 libxfixes3 libsm6 libxkbcommon0 libgomp1
+
+      - name: Install Blender 5.0.1 (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL1="https://download.blender.org/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          URL2="https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          curl -fsSL --max-time 220 --retry 3 "$URL1" -o /tmp/blender.tar.xz || curl -fsSL --max-time 220 --retry 3 "$URL2" -o /tmp/blender.tar.xz
+          mkdir -p "${{ github.workspace }}/../blender-5.0.1"
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C "${{ github.workspace }}/../blender-5.0.1"
+
+
+      - name: Reconstruct the architectural model
+        run: |
+          set -euo pipefail
+          B="$PWD/../blender-5.0.1/blender"
+          cd architecture/rong-khun
+          bash sky.sh
+          "$B" -b --factory-startup --python-exit-code 1 -P temple.py
+          "$B" -b RongKhun_Atelier.blend --python-exit-code 1 -P verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atelier-model
+          path: |
+            architecture/rong-khun/RongKhun_Atelier.blend
+            architecture/rong-khun/Inventory.json
+          if-no-files-found: error
+          retention-days: 14
+  render:
+    needs: sculpt
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [2, 4, 5, 1, 9, 3, 6, 8, 7, 10]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache Blender 5.0.1
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../blender-5.0.1
+          key: blender-5.0.1-linux-x64-v1
+
+      - name: Install runtime libraries
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends \
+            xz-utils curl libegl1 libgl1 libxi6 libxrender1 \
+            libxxf86vm1 libxfixes3 libsm6 libxkbcommon0 libgomp1
+
+      - name: Install Blender 5.0.1 (if not cached)
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          URL1="https://download.blender.org/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          URL2="https://mirror.clarkson.edu/blender/release/Blender5.0/blender-5.0.1-linux-x64.tar.xz"
+          curl -fsSL --max-time 220 --retry 3 "$URL1" -o /tmp/blender.tar.xz || curl -fsSL --max-time 220 --retry 3 "$URL2" -o /tmp/blender.tar.xz
+          mkdir -p "${{ github.workspace }}/../blender-5.0.1"
+          tar -xf /tmp/blender.tar.xz --strip-components=1 -C "${{ github.workspace }}/../blender-5.0.1"
+
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: atelier-model
+          path: architecture/rong-khun
+      - name: Render one architectural still in Cycles
+        env:
+          SHOT: ${{ matrix.part }}
+          WIDTH: '2560'
+          SAMPLES: '48'
+        run: |
+          set -euo pipefail
+          B="$PWD/../blender-5.0.1/blender"
+          cd architecture/rong-khun
+          "$B" -b RongKhun_Atelier.blend --python-exit-code 1 -P still.py >/tmp/render.log 2>&1 || { tail -30 /tmp/render.log; exit 1; }
+          tail -12 /tmp/render.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: print-${{ matrix.part }}
+          path: architecture/rong-khun/prints/*.png
+          if-no-files-found: error
+          retention-days: 14
+  edition:
+    needs: render
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: print-*
+          path: prints
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: atelier-model
+          path: model
+      - name: Check ten prints and deliver the Blender edition
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob,struct
+          files=sorted(glob.glob('prints/*.png'))
+          assert len(files)==10
+          for i,f in enumerate(files):
+              assert int(f.split('/')[-1][:2])==i+1
+              assert struct.unpack('>II',open(f,'rb').read(24)[16:24])==(2560,1600)
+          PY
+          gh release create rong-khun-atelier-v2 prints/*.png model/* architecture/rong-khun/Readme_TH.txt --target "$GITHUB_SHA" --title 'วัดร่องขุ่น • Atelier II' --notes 'Exterior architectural study of Wat Rong Khun. A newly modelled naga, glass and stucco relief, a wider temple precinct, ten Cycles stills and a packed, editable Blender 5.0.1 scene. Artistic interpretation based on exterior photographs, with approximate site layout and dimensions. Sky by Poly Haven (CC0).' --latest=true
